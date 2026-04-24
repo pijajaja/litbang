@@ -1,0 +1,461 @@
+```html
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dimensi Ilmu - Platform Literasi</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&family=Noto+Serif:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Plus Jakarta Sans', sans-serif; }
+        .font-serif { font-family: 'Noto Serif', serif; }
+        .custom-scrollbar::-webkit-scrollbar { height: 4px; width: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #ef4444; border-radius: 10px; }
+        [contenteditable]:empty:before {
+            content: attr(placeholder);
+            color: #a1a1aa;
+            font-style: italic;
+        }
+        .paper-shadow {
+            box-shadow: 0 10px 50px rgba(0,0,0,0.1);
+        }
+    </style>
+</head>
+<body class="transition-colors duration-300">
+    <div id="root"></div>
+
+    <!-- Firebase SDK -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getFirestore, collection, doc, setDoc, getDoc, onSnapshot, query, orderBy, addDoc, updateDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+
+        // Global Firebase Instances
+        window.FB = { initializeApp, getFirestore, collection, doc, setDoc, getDoc, onSnapshot, query, orderBy, addDoc, updateDoc, deleteDoc, getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken };
+    </script>
+
+    <!-- React & Dependencies -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // Firebase Configuration
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'dimensi-ilmu-v2';
+
+        const Icon = ({ name, size = 24, ...props }) => {
+            const LucideIcon = lucide[name];
+            return LucideIcon ? <LucideIcon size={size} {...props} /> : null;
+        };
+
+        const CATEGORIES = [
+            { name: 'Linguistik', desc: 'Struktur bahasa peradaban.', icon: 'Languages' },
+            { name: 'Sastra', desc: 'Karya tulis kreatif imajinatif.', icon: 'PenTool' },
+            { name: 'Opini', desc: 'Analisis tajam pandangan kritis.', icon: 'MessageSquare' },
+            { name: 'Resensi', desc: 'Bedah mendalam karya literasi.', icon: 'Search' },
+            { name: 'Agama', desc: 'Nilai spiritualitas dan pencerahan.', icon: 'Sparkles' }
+        ];
+
+        function App() {
+            const [user, setUser] = useState(null);
+            const [isLoggedIn, setIsLoggedIn] = useState(false);
+            const [view, setView] = useState('home');
+            const [isDarkMode, setIsDarkMode] = useState(false);
+            const [articles, setArticles] = useState([]);
+            const [activeCategory, setActiveCategory] = useState(null);
+            const [musicUrl, setMusicUrl] = useState('');
+            const [isPlaying, setIsPlaying] = useState(false);
+            const audioRef = useRef(null);
+
+            // Firebase Initialization
+            useEffect(() => {
+                if (!window.FB) return;
+                const { initializeApp, getFirestore, getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken, collection, query, orderBy, onSnapshot } = window.FB;
+                
+                const app = initializeApp(firebaseConfig);
+                const db = getFirestore(app);
+                const auth = getAuth(app);
+
+                // Auth Logic
+                const initAuth = async () => {
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                        await signInWithCustomToken(auth, __initial_auth_token);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                };
+                initAuth();
+
+                onAuthStateChanged(auth, async (u) => {
+                    if (u) {
+                        const userRef = window.FB.doc(db, 'artifacts', appId, 'users', u.uid, 'profile', 'data');
+                        const snap = await window.FB.getDoc(userRef);
+                        if (snap.exists()) {
+                            setUser({ uid: u.uid, ...snap.data() });
+                            setIsLoggedIn(true);
+                        }
+                    } else {
+                        setIsLoggedIn(false);
+                    }
+                });
+
+                // Listen to Articles
+                const artQuery = query(collection(db, 'artifacts', appId, 'public', 'data', 'articles'), orderBy('timestamp', 'desc'));
+                const unsub = onSnapshot(artQuery, (snap) => {
+                    const arts = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                    setArticles(arts);
+                }, (err) => console.error("Firestore Error:", err));
+
+                return () => unsub();
+            }, []);
+
+            useEffect(() => {
+                document.documentElement.classList.toggle('dark', isDarkMode);
+                document.body.style.backgroundColor = isDarkMode ? '#000000' : '#ffffff';
+            }, [isDarkMode]);
+
+            const handleLogin = async (role) => {
+                const { getAuth, getFirestore, doc, setDoc } = window.FB;
+                const auth = getAuth();
+                const db = getFirestore();
+                const uid = auth.currentUser.uid;
+                
+                const nama = role === 'admin' ? 'Administrator' : role === 'guest' ? `Tamu-${uid.slice(0,4)}` : `Penulis-${uid.slice(0,4)}`;
+                const profile = {
+                    uid, nama, role,
+                    photo: `https://api.dicebear.com/7.x/avataaars/svg?seed=${uid+role}`
+                };
+                
+                await setDoc(doc(db, 'artifacts', appId, 'users', uid, 'profile', 'data'), profile);
+                setUser(profile);
+                setIsLoggedIn(true);
+            };
+
+            const publishArticle = async (title, content, category, isFyp) => {
+                const { getFirestore, collection, addDoc } = window.FB;
+                const db = getFirestore();
+                
+                await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'articles'), {
+                    title, content, category, isFyp,
+                    author: user.nama,
+                    authorPhoto: user.photo,
+                    authorUid: user.uid,
+                    timestamp: Date.now(),
+                    likes: []
+                });
+                
+                setView(isFyp ? 'fyp' : 'home');
+            };
+
+            if (!isLoggedIn) return <LoginScreen onLoginSelect={handleLogin} isDarkMode={isDarkMode} />;
+
+            return (
+                <div className={`${isDarkMode ? 'dark text-zinc-100' : 'bg-white text-black'} min-h-screen`}>
+                    <audio ref={audioRef} src={musicUrl} loop />
+                    
+                    <nav className={`sticky top-0 z-50 border-b ${isDarkMode ? 'bg-black/80 border-zinc-900' : 'bg-white/80 border-zinc-100'} backdrop-blur-xl px-4 py-3`}>
+                        <div className="max-w-6xl mx-auto flex justify-between items-center">
+                            <div className="flex items-center gap-3 cursor-pointer group" onClick={() => setView('home')}>
+                                <div className="bg-red-600 p-2 rounded-xl text-white shadow-lg group-hover:scale-110 transition-transform">
+                                    <Icon name="BookOpen" size={24} />
+                                </div>
+                                <div className="flex flex-col">
+                                    <span dir="rtl" className="text-xl font-bold leading-none tracking-tight">البعد العلمي</span>
+                                    <span className="text-[7px] font-black uppercase text-red-600 tracking-[0.5em] mt-2 leading-none">Scientific Dimension</span>
+                                </div>
+                            </div>
+                            <div className="flex items-center gap-4">
+                                <button onClick={() => setIsDarkMode(!isDarkMode)} className="p-2.5 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors">
+                                    {isDarkMode ? <Icon name="Sun" size={20} /> : <Icon name="Moon" size={20} />}
+                                </button>
+                                <div className="flex items-center gap-2.5 p-1 pr-3 rounded-full border bg-zinc-50 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 cursor-pointer hover:border-red-600 transition-all" onClick={() => setView('settings')}>
+                                    <img src={user?.photo} className="w-8 h-8 rounded-full object-cover bg-white" alt="profile" />
+                                    <span className="text-[10px] font-black uppercase hidden md:block">{user?.nama}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </nav>
+
+                    <main className="max-w-6xl mx-auto p-4 md:p-8 pb-32">
+                        {view === 'home' && <HomeView onOpenCat={(c) => { setActiveCategory(c); setView('category'); }} />}
+                        {view === 'fyp' && <FypView articles={articles} user={user} />}
+                        {view === 'category' && <CategoryView category={activeCategory} articles={articles} onBack={() => setView('home')} user={user} />}
+                        {view === 'editor' && user?.role !== 'guest' && <WordEditor onPublish={publishArticle} categories={CATEGORIES} />}
+                        {view === 'settings' && <SettingsView user={user} onLogout={() => { window.FB.getAuth().signOut(); setIsLoggedIn(false); }} setMusicUrl={setMusicUrl} setIsPlaying={setIsPlaying} audioRef={audioRef} isPlaying={isPlaying} musicUrl={musicUrl} />}
+                        {view === 'game' && <QuizGame user={user} />}
+                    </main>
+
+                    <BottomNav view={view} setView={setView} isDarkMode={isDarkMode} user={user} />
+                </div>
+            );
+        }
+
+        function LoginScreen({ onLoginSelect, isDarkMode }) {
+            return (
+                <div className={`min-h-screen flex flex-col items-center justify-center p-6 ${isDarkMode ? 'bg-black text-white' : 'bg-zinc-50 text-black'}`}>
+                    <div className="text-center space-y-12 max-w-sm w-full animate-in zoom-in duration-500">
+                        <div className="bg-red-600 w-28 h-28 rounded-[2.5rem] flex items-center justify-center mx-auto shadow-2xl rotate-3"><Icon name="BookOpen" size={56} className="text-white" /></div>
+                        <div>
+                            <h1 dir="rtl" className="text-6xl font-bold tracking-tighter">البعد العلمي</h1>
+                            <p className="mt-4 text-sm font-black uppercase tracking-[0.5em] text-red-600">Dimensi Ilmu</p>
+                        </div>
+                        <div className="space-y-4">
+                            <button onClick={() => onLoginSelect('guest')} className="w-full bg-white dark:bg-zinc-900 border-2 border-zinc-200 dark:border-zinc-800 p-5 rounded-3xl font-black uppercase tracking-widest hover:border-red-600 transition-all flex items-center gap-4">
+                                <Icon name="UserCircle" size={24} className="text-zinc-400" /> Masuk sbg Tamu
+                            </button>
+                            <button onClick={() => onLoginSelect('author')} className="w-full bg-red-600 text-white shadow-xl p-5 rounded-3xl font-black uppercase tracking-widest hover:bg-red-700 transition-all flex items-center gap-4">
+                                <Icon name="PenTool" size={24} /> Masuk sbg Penulis
+                            </button>
+                            <button onClick={() => onLoginSelect('admin')} className="w-full bg-black dark:bg-zinc-800 text-white p-5 rounded-3xl font-black uppercase tracking-widest hover:bg-zinc-800 transition-all flex items-center gap-4">
+                                <Icon name="Shield" size={24} className="text-yellow-500" /> Masuk sbg Admin
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        function HomeView({ onOpenCat }) {
+            return (
+                <div className="animate-in fade-in slide-in-from-bottom-8 duration-700">
+                    <h1 className="text-6xl md:text-8xl font-black mb-16 italic leading-none tracking-tighter">Dimensi <span className="text-red-600 not-italic block md:inline">Karya</span></h1>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
+                        {CATEGORIES.map(cat => (
+                            <div key={cat.name} onClick={() => onOpenCat(cat.name)} className="bg-white dark:bg-zinc-900 p-12 rounded-[3.5rem] border dark:border-zinc-800 cursor-pointer hover:shadow-2xl hover:border-red-600/50 hover:-translate-y-3 transition-all group overflow-hidden">
+                                <div className="bg-zinc-50 dark:bg-zinc-800 w-16 h-16 rounded-2xl flex items-center justify-center mb-10 text-red-600 group-hover:bg-red-600 group-hover:text-white transition-all">
+                                    <Icon name={cat.icon} size={32} />
+                                </div>
+                                <h3 className="text-3xl font-black uppercase mb-4 tracking-tighter">{cat.name}</h3>
+                                <p className="text-sm text-zinc-500 font-medium">{cat.desc}</p>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            );
+        }
+
+        function WordEditor({ onPublish, categories }) {
+            const [title, setTitle] = useState('');
+            const [content, setContent] = useState('');
+            const [cat, setCat] = useState(categories[0].name);
+            const editorRef = useRef(null);
+
+            const execCmd = (cmd, val = null) => {
+                document.execCommand(cmd, false, val);
+                editorRef.current.focus();
+            };
+
+            const handleImage = (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    const reader = new FileReader();
+                    reader.onload = (ev) => {
+                        editorRef.current.focus();
+                        document.execCommand('insertImage', false, ev.target.result);
+                        setTimeout(() => {
+                            editorRef.current.querySelectorAll('img').forEach(img => {
+                                img.className = "max-w-full rounded-2xl my-4 shadow-lg";
+                            });
+                        }, 100);
+                    };
+                    reader.readAsDataURL(file);
+                }
+            };
+
+            return (
+                <div className="max-w-4xl mx-auto animate-in slide-in-from-bottom-12">
+                    <div className="bg-zinc-100 dark:bg-zinc-950 p-4 md:p-8 rounded-[3rem] shadow-inner mb-8">
+                        {/* Toolbar ala Word */}
+                        <div className="bg-white dark:bg-zinc-900 border dark:border-zinc-800 p-2 rounded-2xl flex flex-wrap gap-1 shadow-sm sticky top-4 z-20 mb-6 justify-center md:justify-start">
+                            <button onMouseDown={e => {e.preventDefault(); execCmd('bold')}} className="p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg"><Icon name="Bold" size={18}/></button>
+                            <button onMouseDown={e => {e.preventDefault(); execCmd('italic')}} className="p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg"><Icon name="Italic" size={18}/></button>
+                            <button onMouseDown={e => {e.preventDefault(); execCmd('underline')}} className="p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg"><Icon name="Underline" size={18}/></button>
+                            <div className="w-[1px] bg-zinc-200 dark:bg-zinc-800 mx-1"></div>
+                            <button onMouseDown={e => {e.preventDefault(); execCmd('justifyLeft')}} className="p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg"><Icon name="AlignLeft" size={18}/></button>
+                            <button onMouseDown={e => {e.preventDefault(); execCmd('justifyCenter')}} className="p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg"><Icon name="AlignCenter" size={18}/></button>
+                            <button onMouseDown={e => {e.preventDefault(); execCmd('justifyRight')}} className="p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg"><Icon name="AlignRight" size={18}/></button>
+                            <div className="w-[1px] bg-zinc-200 dark:bg-zinc-800 mx-1"></div>
+                            <label className="p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg cursor-pointer flex items-center gap-2">
+                                <Icon name="ImageIcon" size={18}/> <span className="text-[10px] font-black uppercase hidden sm:block">Sisip Foto</span>
+                                <input type="file" accept="image/*" hidden onChange={handleImage} />
+                            </label>
+                        </div>
+
+                        <div className="flex gap-2 overflow-x-auto pb-4 custom-scrollbar px-4 mb-4">
+                            {categories.map(c => (
+                                <button key={c.name} onClick={() => setCat(c.name)} className={`px-5 py-2 rounded-full text-[10px] font-black uppercase tracking-widest whitespace-nowrap transition-all border ${cat === c.name ? 'bg-red-600 text-white border-red-600' : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-500'}`}>{c.name}</button>
+                            ))}
+                        </div>
+
+                        {/* Kertas A4 */}
+                        <div className="bg-white dark:bg-zinc-900 w-full max-w-[21cm] min-h-[600px] mx-auto paper-shadow rounded-sm p-10 md:p-20 flex flex-col">
+                            <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Tulis Judul di Sini..." className="w-full text-4xl font-black bg-transparent outline-none mb-10 border-b dark:border-zinc-800 pb-4 text-center placeholder:text-zinc-200" />
+                            <div ref={editorRef} contentEditable onInput={(e) => setContent(e.currentTarget.innerHTML)} className="outline-none flex-1 text-lg font-serif leading-relaxed text-zinc-800 dark:text-zinc-300" placeholder="Mulai menulis karya Anda..." />
+                        </div>
+                    </div>
+                    
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <button disabled={!title || !content} onClick={() => onPublish(title, content, cat, false)} className="w-full bg-zinc-800 text-white p-6 rounded-3xl font-black uppercase tracking-widest hover:bg-black transition-all disabled:opacity-30">Terbitkan Biasa</button>
+                        <button disabled={!title || !content} onClick={() => onPublish(title, content, cat, true)} className="w-full bg-red-600 text-white p-6 rounded-3xl font-black uppercase tracking-widest shadow-xl shadow-red-600/20 hover:bg-red-700 transition-all flex items-center justify-center gap-3 disabled:opacity-30"><Icon name="Sparkles" size={20} /> Publish ke FYP</button>
+                    </div>
+                </div>
+            );
+        }
+
+        function ArticleCard({ art, user }) {
+            const handleLike = async () => {
+                if (!user) return;
+                const { getFirestore, doc, updateDoc } = window.FB;
+                const db = getFirestore();
+                const liked = art.likes?.includes(user.uid);
+                const newLikes = liked ? art.likes.filter(id => id !== user.uid) : [...(art.likes || []), user.uid];
+                await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'articles', art.id), { likes: newLikes });
+            };
+
+            const handleDelete = async () => {
+                if (user?.role !== 'admin' && user?.uid !== art.authorUid) return;
+                if (!confirm("Hapus mahakarya ini?")) return;
+                const { getFirestore, doc, deleteDoc } = window.FB;
+                await deleteDoc(doc(getFirestore(), 'artifacts', appId, 'public', 'data', 'articles', art.id));
+            };
+
+            return (
+                <div className="bg-white dark:bg-zinc-900 rounded-[3rem] border dark:border-zinc-800 overflow-hidden shadow-xl transition-all hover:-translate-y-1 relative group">
+                    {(user?.role === 'admin' || user?.uid === art.authorUid) && (
+                        <button onClick={handleDelete} className="absolute top-6 right-6 p-2 bg-red-50 text-red-600 rounded-full opacity-0 group-hover:opacity-100 transition-opacity"><Icon name="Trash2" size={16} /></button>
+                    )}
+                    <div className="p-8 flex items-center gap-4">
+                        <img src={art.authorPhoto} className="w-12 h-12 rounded-full border-2 border-red-600 p-0.5" alt="author" />
+                        <div className="flex flex-col"><span className="text-[10px] font-black uppercase tracking-wider">{art.author}</span><span className="text-[8px] opacity-40 font-black">{new Date(art.timestamp).toLocaleDateString()}</span></div>
+                    </div>
+                    <div className="px-10 pb-10">
+                        <h3 className="text-3xl font-black mb-4 leading-tight tracking-tighter">{art.title}</h3>
+                        <div className="text-zinc-600 dark:text-zinc-400 font-serif text-base line-clamp-4 leading-relaxed" dangerouslySetInnerHTML={{ __html: art.content }} />
+                    </div>
+                    <div className="p-6 border-t dark:border-zinc-800 flex justify-between items-center bg-zinc-50/50 dark:bg-zinc-800/30">
+                        <button onClick={handleLike} className={`flex items-center gap-2 font-black text-[10px] transition-colors ${art.likes?.includes(user?.uid) ? 'text-red-600' : 'text-zinc-400'}`}>
+                            <Icon name="Heart" size={20} fill={art.likes?.includes(user?.uid) ? "currentColor" : "none"} /> <span>{art.likes?.length || 0}</span>
+                        </button>
+                        <div className="px-4 py-1.5 border dark:border-zinc-700 rounded-full text-[8px] font-black uppercase text-zinc-500">{art.category}</div>
+                    </div>
+                </div>
+            );
+        }
+
+        function FypView({ articles, user }) {
+            const fyp = articles.filter(a => a.isFyp);
+            return (
+                <div className="max-w-2xl mx-auto space-y-12 animate-in fade-in">
+                    <div className="text-center"><h2 className="text-4xl font-black uppercase tracking-tighter italic">Dimensi <span className="text-red-600 not-italic">Literasi</span></h2></div>
+                    {fyp.length === 0 ? (
+                        <div className="text-center py-24 opacity-20"><Icon name="Inbox" size={64} className="mx-auto mb-4" /><p className="font-black uppercase text-xs tracking-widest">Belum Ada Karya Utama</p></div>
+                    ) : fyp.map(a => <ArticleCard key={a.id} art={a} user={user} />)}
+                </div>
+            );
+        }
+
+        function CategoryView({ category, articles, onBack, user }) {
+            const items = articles.filter(a => a.category === category);
+            return (
+                <div className="max-w-2xl mx-auto space-y-12 animate-in slide-in-from-right duration-500">
+                    <button onClick={onBack} className="flex items-center gap-2 font-black text-red-600 uppercase text-[10px] tracking-widest hover:translate-x-[-4px] transition-transform"><Icon name="ArrowLeft" size={16} /> Kembali</button>
+                    <h2 className="text-6xl font-black italic tracking-tighter">{category}</h2>
+                    {items.length === 0 ? (
+                        <div className="text-center py-24 opacity-20 font-black uppercase text-xs tracking-widest">Kosong</div>
+                    ) : items.map(a => <ArticleCard key={a.id} art={a} user={user} />)}
+                </div>
+            );
+        }
+
+        function QuizGame({ user }) {
+            return (
+                <div className="max-w-5xl mx-auto grid md:grid-cols-2 gap-8 animate-in zoom-in">
+                    <div className="bg-red-600 rounded-[3rem] p-12 text-white shadow-2xl flex flex-col justify-between overflow-hidden relative">
+                        <Icon name="Gamepad2" size={200} className="absolute -right-20 -bottom-20 opacity-10 rotate-12" />
+                        <div>
+                            <Icon name="Gamepad2" size={48} className="mb-6" />
+                            <h2 className="text-6xl font-black uppercase tracking-tighter italic leading-none">Dimensi <br/>Arena</h2>
+                            <p className="mt-8 text-sm opacity-80 max-w-xs font-medium">Uji kemampuan literasi Anda dan kumpulkan poin prestasi di sini.</p>
+                        </div>
+                        <button className="w-full bg-white text-black py-6 rounded-2xl font-black uppercase tracking-widest mt-12 hover:scale-105 active:scale-95 transition-all shadow-xl">Masuk Arena</button>
+                    </div>
+                    <div className="bg-white dark:bg-zinc-900 border dark:border-zinc-800 rounded-[3rem] p-10 shadow-xl">
+                        <div className="flex items-center gap-3 mb-8"><Icon name="Trophy" className="text-yellow-500" size={28}/><h3 className="font-black uppercase text-sm tracking-widest">Papan Skor</h3></div>
+                        <div className="flex flex-col items-center justify-center h-full py-10 opacity-20 text-center">
+                            <Icon name="Star" size={48} className="mb-4" />
+                            <p className="font-black uppercase text-[10px] tracking-[0.2em]">Data belum tersedia</p>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        function SettingsView({ user, onLogout, setMusicUrl, setIsPlaying, audioRef, isPlaying, musicUrl }) {
+            const handleMusic = (e) => {
+                const file = e.target.files[0];
+                if(file) {
+                    const reader = new FileReader();
+                    reader.onload = (ev) => {
+                        setMusicUrl(ev.target.result);
+                        setIsPlaying(true);
+                        setTimeout(() => audioRef.current.play(), 100);
+                    };
+                    reader.readAsDataURL(file);
+                }
+            };
+
+            return (
+                <div className="max-w-xl mx-auto space-y-10 animate-in slide-in-from-bottom-8">
+                    <h2 className="text-5xl font-black italic tracking-tighter">Dimensi <span className="text-red-600 not-italic">User</span></h2>
+                    <div className="bg-white dark:bg-zinc-900 p-12 rounded-[4rem] border dark:border-zinc-800 shadow-2xl flex flex-col items-center gap-8">
+                        <div className="relative">
+                            <img src={user?.photo} className="w-32 h-32 rounded-full border-4 border-red-600 bg-zinc-100 p-1" />
+                            <div className="absolute -bottom-2 -right-2 bg-yellow-500 p-2 rounded-full border-4 border-white dark:border-zinc-900"><Icon name="Award" size={20} className="text-white" /></div>
+                        </div>
+                        <div className="w-full space-y-5">
+                            <div className="bg-zinc-50 dark:bg-zinc-800 p-5 rounded-3xl flex justify-between px-8 items-center">
+                                <span className="text-[10px] font-black uppercase text-zinc-400">Pangkat Dimensi</span>
+                                <span className="text-[10px] font-black uppercase px-4 py-1.5 bg-red-100 text-red-600 rounded-full font-bold">{user?.role}</span>
+                            </div>
+                            <div className="p-6 bg-zinc-50 dark:bg-zinc-800 rounded-[2rem] space-y-4">
+                                <label className="text-[10px] font-black uppercase text-zinc-400 block ml-4">Gubah Musik Latar</label>
+                                <div className="flex gap-4 items-center">
+                                    <button onClick={() => { if(isPlaying) audioRef.current.pause(); else audioRef.current.play(); setIsPlaying(!isPlaying); }} className={`p-4 rounded-2xl transition-all ${isPlaying ? 'bg-red-600 text-white' : 'bg-white dark:bg-zinc-700 shadow-md'}`}><Icon name={isPlaying ? "Pause" : "Play"} /></button>
+                                    <input type="file" accept="audio/*" onChange={handleMusic} className="text-[10px] flex-1 font-bold text-zinc-400 cursor-pointer" />
+                                </div>
+                            </div>
+                        </div>
+                        <button onClick={onLogout} className="w-full p-6 bg-zinc-100 dark:bg-zinc-800 text-red-600 font-black uppercase text-xs rounded-3xl flex items-center justify-center gap-4 hover:bg-red-600 hover:text-white transition-all"><Icon name="LogOut" size={20}/> Tinggalkan Dimensi</button>
+                    </div>
+                </div>
+            );
+        }
+
+        const BottomNav = ({ view, setView, isDarkMode, user }) => (
+            <div className="fixed bottom-8 left-1/2 -translate-x-1/2 w-[92%] max-w-md md:w-auto z-50">
+                <div className={`flex justify-around items-center p-4 rounded-[2.5rem] shadow-2xl border backdrop-blur-xl ${isDarkMode ? 'bg-zinc-900/90 border-zinc-800' : 'bg-white/90 border-zinc-100'}`}>
+                    <button onClick={() => setView('home')} className={`p-3 transition-all rounded-2xl ${view === 'home' ? 'text-red-600 bg-red-50 dark:bg-red-900/20' : 'text-zinc-400 hover:text-red-300'}`}><Icon name="Home" size={24} /></button>
+                    <button onClick={() => setView('fyp')} className={`p-3 transition-all rounded-2xl ${view === 'fyp' ? 'text-red-600 bg-red-50 dark:bg-red-900/20' : 'text-zinc-400 hover:text-red-300'}`}><Icon name="Globe" size={24} /></button>
+                    {user?.role !== 'guest' && (
+                        <button onClick={() => setView('editor')} className="p-5 rounded-3xl -mt-14 bg-red-600 text-white shadow-2xl border-[6px] border-white dark:border-black active:scale-90 transition-all hover:bg-red-700"><Icon name="Plus" size={32} /></button>
+                    )}
+                    <button onClick={() => setView('game')} className={`p-3 transition-all rounded-2xl ${view === 'game' ? 'text-red-600 bg-red-50 dark:bg-red-900/20' : 'text-zinc-400 hover:text-red-300'}`}><Icon name="Gamepad2" size={24} /></button>
+                    <button onClick={() => setView('settings')} className={`p-3 transition-all rounded-2xl ${view === 'settings' ? 'text-red-600 bg-red-50 dark:bg-red-900/20' : 'text-zinc-400 hover:text-red-300'}`}><Icon name="Settings" size={24} /></button>
+                </div>
+            </div>
+        );
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
+
+```
